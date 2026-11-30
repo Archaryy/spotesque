@@ -9,3 +9,4 @@ body { padding-bottom: 80px; }
 #seek { width: 100%; accent-color: var(--accent); }
 #viz { width: 100%; height: 60px; }
 .mini { flex-wrap: wrap; gap: 8px; } and .mini button.on { color: var(--accent); }
+#sheet { position: fixed; inset: 0; z-index: 10; background: var(--bg); padding: 24px; }

@@ -41,26 +41,31 @@ const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(
 function play(i, offset = 0) {
   ensureAudio();
 
+  clearInterval(timer);
+
   if (bus) {
     bus.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
   }
 
   bus = ctx.createGain();
-  bus.gain.value = 0.8;
+  bus.gain.value = 0;
   bus.connect(analyser);
+  bus.gain.setTargetAtTime(0.8, ctx.currentTime, 0.03);
 
   cur = i;
   playing = true;
-  nextStep = Math.floor(offset / stepDur(TRACKS[i]));
+
+  const t = TRACKS[i];
+  nextStep = Math.floor(offset / stepDur(t));
   startTime = ctx.currentTime + 0.1 - offset;
 
-  clearInterval(timer);
+  ctx.resume();
   timer = setInterval(schedule, 25);
 
-  ctx.resume();
   showMini();
   renderList();
 }
+
 function schedule() {
   const t = TRACKS[cur], total = t.bars * 16;
   while (nextStep < total) {
@@ -112,18 +117,44 @@ function renderList() {
     <li data-play="${i}" class="${i === cur ? 'on' : ''}">
       ${t.title} · ${t.bpm} BPM
       <button data-like="${t.id}">${liked.has(t.id) ? '♥' : '♡'}</button>
+      <button data-queue="${i}">+ Next</button>
     </li>`).join('');
 }
 
+let shuffle = false, repeat = 'off';
+const queue = [];
+
 list.addEventListener('click', e => {
+  // Favorite button
   const h = e.target.closest('[data-like]');
   if (h) {
     const id = h.dataset.like;
+
     liked.has(id) ? liked.delete(id) : liked.add(id);
-    save(); renderList(); return;
+
+    save();
+    renderList();
+    return;
   }
+
+  // Add track to queue
+  const q = e.target.closest('[data-queue]');
+  if (q) {
+    const index = Number(q.dataset.queue);
+
+    if (index >= 0 && index < TRACKS.length) {
+      queue.push(index);
+      showMini();
+    }
+
+    return;
+  }
+
+  // Play track
   const li = e.target.closest('[data-play]');
-  if (li) play(+li.dataset.play);
+  if (li) {
+    play(Number(li.dataset.play));
+  }
 });
 
 renderList();
@@ -175,6 +206,12 @@ function showMini() {
   miniPlay.textContent = playing ? 'Pause' : 'Play';
   shuffleBtn.classList.toggle('on', shuffle);
   repeatBtn.textContent = 'Repeat: ' + repeat;
+  sheetTitle.textContent = cur < 0 ? 'Nothing playing' : TRACKS[cur].title;
+  sheetMeta.textContent  = cur < 0 ? '' : `${TRACKS[cur].bpm} BPM · ${TRACKS[cur].scale}`;
+  sheetPlay.textContent  = playing ? 'Pause' : 'Play';
+  queueList.innerHTML = queue.length
+  ? queue.map(i => `<li>${TRACKS[i].title}</li>`).join('')
+  : '<li>Queue is empty</li>';
 }
 miniPlay.addEventListener('click', togglePlay);
 
@@ -192,12 +229,9 @@ function togglePlay() {
   }
   showMini();
 }
-
-let shuffle = false, repeat = 'off';
-
 function pickNext(auto) {
   if (auto && repeat === 'one') return cur;
-
+  if (queue.length) return queue.shift();
   if (shuffle && TRACKS.length > 1) {
     let i;
     do {
@@ -227,7 +261,9 @@ function next(auto = false) {
 function stop() {
   clearInterval(timer);
 
-  if (ctx) ctx.suspend();
+  if (bus) {
+    bus.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+  }
 
   playing = false;
   cur = -1;
@@ -239,9 +275,17 @@ function stop() {
 
 function prev() {
   if (cur < 0) return;
+
   const elapsed = ctx.currentTime - startTime;
-  play(elapsed > 3 ? cur : (cur - 1 + TRACKS.length) % TRACKS.length);   // past 3 s: restart
+
+  if (elapsed > 3) {
+    play(cur);
+  } else {
+    const previous = (cur - 1 + TRACKS.length) % TRACKS.length;
+    play(previous);
+  }
 }
+
 prevBtn.addEventListener('click', prev);
 nextBtn.addEventListener('click', () => next());
 shuffleBtn.addEventListener('click', () => { shuffle = !shuffle; showMini(); });
@@ -249,3 +293,8 @@ repeatBtn.addEventListener('click', () => {
   repeat = { off: 'all', all: 'one', one: 'off' }[repeat];
   showMini();
 });
+
+miniTitle.addEventListener('click', () => { sheet.hidden = false; });
+closeSheet.addEventListener('click', () => { sheet.hidden = true; });
+sheetPlay.addEventListener('click', togglePlay);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') sheet.hidden = true; });
