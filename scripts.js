@@ -1,0 +1,251 @@
+const SCALES = { minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11] };
+const DRUMS = {
+  chill: { kick:[0,10],      snare:[4,12], hat:[2,6,10,14] },
+  four:  { kick:[0,4,8,12],  snare:[4,12], hat:[2,6,10,14] },
+};
+const TRACKS = [
+  { id: 'night-bus', title:'Night Bus', bpm:92, root:57, bars: 8, drums: 'chill', prog:[0, -2, -4, -3], bass: [0, 8], scale:'minor', wave:'triangle',
+    lead:[4,null,null,2,null,null,0,null,2,null,4,null,null,null,null,null] },
+  { id: 'mango-season', title:'Mango Season', bpm:108, root:60, bars:8, drums:'four', prog:[0,3,4,3], bass:[0,6,8,14],scale:'major', wave:'square',
+    lead:[0,null,2,null,4,2,null,4,5,null,4,null,2,null,0,null] },
+];
+function degreeToMidi(t, d) {
+  const sc = SCALES[t.scale], n = sc.length;
+  return t.root + Math.floor(d / n) * 12 + sc[((d % n) + n) % n];
+}
+const midiToHz = m => 440 * Math.pow(2, (m - 69) / 12);
+
+let ctx, bus, analyser;
+
+function beep(midi) {
+    ensureAudio();
+    note(ctx.currentTime, midi, 0.4, 'triangle');
+}
+
+function note(when, midi, dur, type) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.value = midiToHz(midi);
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(0.2, when + 0.01);   // quick fade in
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur); // fade out
+  o.connect(g).connect(bus || ctx.destination);
+  o.start(when); o.stop(when + dur + 0.05);
+}
+
+let cur = -1, startTime = 0, nextStep = 0, timer = null, playing = false;
+const stepDur = t => 60 / t.bpm / 4;
+const totalSteps = t => t.bars * 16;
+const duration  = t => totalSteps(t) * stepDur(t);      // seconds
+const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+function play(i, offset = 0) {
+  ensureAudio();
+
+  if (bus) {
+    bus.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+  }
+
+  bus = ctx.createGain();
+  bus.gain.value = 0.8;
+  bus.connect(analyser);
+
+  cur = i;
+  playing = true;
+  nextStep = Math.floor(offset / stepDur(TRACKS[i]));
+  startTime = ctx.currentTime + 0.1 - offset;
+
+  clearInterval(timer);
+  timer = setInterval(schedule, 25);
+
+  ctx.resume();
+  showMini();
+  renderList();
+}
+function schedule() {
+  const t = TRACKS[cur], total = t.bars * 16;
+  while (nextStep < total) {
+    const when = startTime + nextStep * stepDur(t);
+    if (when > ctx.currentTime + 0.15) break;
+    if (when >= ctx.currentTime) playStep(t, nextStep, when);
+    nextStep++;
+  }
+  if (nextStep >= total && ctx.currentTime > startTime + total * stepDur(t)) next(true);
+} 
+
+let seeking = false;
+seek.addEventListener('input',  () => { seeking = true; });
+seek.addEventListener('change', () => {
+  seeking = false;
+  if (cur >= 0) play(cur, seek.value / 1000 * duration(TRACKS[cur]));
+});
+const g = viz.getContext('2d'), freq = new Uint8Array(64);   // fftSize 128 gives 64 bins
+function drawViz() {
+  if (!analyser) return;
+  analyser.getByteFrequencyData(freq);          // 0..255 per frequency, low to high
+  g.clearRect(0, 0, viz.width, viz.height);
+  g.fillStyle = '#ff6a3d';
+  const n = 28, bw = viz.width / n;
+  for (let i = 0; i < n; i++) {
+    const h = Math.max(2, freq[i + 1] / 255 * viz.height);
+    g.fillRect(i * bw + 1, viz.height - h, bw - 2, h);
+  }
+}
+
+function tick() {
+  drawViz();
+  if (cur >= 0) {
+    const t = TRACKS[cur], d = duration(t);
+    const el = Math.min(Math.max(ctx.currentTime - startTime, 0), d);
+    miniTime.textContent = fmt(el) + ' / ' + fmt(d);
+    if (!seeking) seek.value = el / d * 1000;
+  }
+  requestAnimationFrame(tick);
+}
+tick();
+
+let liked = new Set();
+try { liked = new Set(JSON.parse(localStorage.getItem('liked') || '[]')); } catch (e) {}
+const save = () => { try { localStorage.setItem('liked', JSON.stringify([...liked])); } catch (e) {} };
+
+function renderList() {
+  list.innerHTML = TRACKS.map((t, i) => `
+    <li data-play="${i}" class="${i === cur ? 'on' : ''}">
+      ${t.title} · ${t.bpm} BPM
+      <button data-like="${t.id}">${liked.has(t.id) ? '♥' : '♡'}</button>
+    </li>`).join('');
+}
+
+list.addEventListener('click', e => {
+  const h = e.target.closest('[data-like]');
+  if (h) {
+    const id = h.dataset.like;
+    liked.has(id) ? liked.delete(id) : liked.add(id);
+    save(); renderList(); return;
+  }
+  const li = e.target.closest('[data-play]');
+  if (li) play(+li.dataset.play);
+});
+
+renderList();
+
+let noiseBuf;
+function ensureAudio() {
+  if (ctx) return;
+  ctx = new AudioContext();
+  analyser = ctx.createAnalyser(); analyser.fftSize = 128;
+  analyser.connect(ctx.destination);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);   // 1 s of static
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function kick(when) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.setValueAtTime(150, when);
+  o.frequency.exponentialRampToValueAtTime(45, when + 0.12);   // pitch drop = thump
+  g.gain.setValueAtTime(0.9, when);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + 0.28);
+  o.connect(g).connect(bus); o.start(when); o.stop(when + 0.3);
+}
+function noise(when, dur, type, freq, gain) {
+  const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(gain, when);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+  s.connect(f).connect(g).connect(bus); s.start(when); s.stop(when + dur);
+}
+
+function playStep(t, step, when) {
+  const bar = Math.floor(step / 16), s = step % 16;
+  const chord = t.prog[bar % t.prog.length], d = DRUMS[t.drums], dur = 60 / t.bpm / 4;
+  if (d.kick.includes(s))  kick(when);
+  if (d.snare.includes(s)) noise(when, 0.14, 'bandpass', 1900, 0.35);
+  if (d.hat.includes(s))   noise(when, 0.05, 'highpass', 7000, 0.12);
+  if (t.bass.includes(s)) {
+    let b = degreeToMidi(t, chord);
+    while (b > 52) b -= 12;                       // keep the bass low
+    note(when, b, dur * 3, 'triangle');
+  }
+  const l = t.lead[s];
+  if (l !== null) note(when, degreeToMidi(t, l + chord) + 12, dur * 2.5, t.wave);
+}
+
+function showMini() {
+  miniTitle.textContent = cur < 0 ? 'Pick a track' : TRACKS[cur].title;
+  miniPlay.textContent = playing ? 'Pause' : 'Play';
+  shuffleBtn.classList.toggle('on', shuffle);
+  repeatBtn.textContent = 'Repeat: ' + repeat;
+}
+miniPlay.addEventListener('click', togglePlay);
+
+function togglePlay() {
+  if (cur < 0) return play(0);
+
+  if (playing) {
+    clearInterval(timer);
+    ctx.suspend();
+    playing = false;
+  } else {
+    ctx.resume();
+    playing = true;
+    timer = setInterval(schedule, 25);
+  }
+  showMini();
+}
+
+let shuffle = false, repeat = 'off';
+
+function pickNext(auto) {
+  if (auto && repeat === 'one') return cur;
+
+  if (shuffle && TRACKS.length > 1) {
+    let i;
+    do {
+      i = Math.floor(Math.random() * TRACKS.length);
+    } while (i === cur);
+
+    return i;
+  }
+
+  const i = cur + 1;
+
+  if (i >= TRACKS.length) {
+    return (auto && repeat === 'off') ? -1 : 0;
+  }
+
+  return i;
+}
+
+function next(auto = false) {
+  const i = pickNext(auto);
+
+  if (i === -1) return stop();
+
+  play(i);
+}
+
+function stop() {
+  clearInterval(timer);
+
+  if (ctx) ctx.suspend();
+
+  playing = false;
+  cur = -1;
+  nextStep = 0;
+
+  showMini();
+  renderList();
+}
+
+function prev() {
+  if (cur < 0) return;
+  const elapsed = ctx.currentTime - startTime;
+  play(elapsed > 3 ? cur : (cur - 1 + TRACKS.length) % TRACKS.length);   // past 3 s: restart
+}
+prevBtn.addEventListener('click', prev);
+nextBtn.addEventListener('click', () => next());
+shuffleBtn.addEventListener('click', () => { shuffle = !shuffle; showMini(); });
+repeatBtn.addEventListener('click', () => {
+  repeat = { off: 'all', all: 'one', one: 'off' }[repeat];
+  showMini();
+});

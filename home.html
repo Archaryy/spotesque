@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bleepbox</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <h1>
+        Bleepbox
+    </h1>
+    <button onclick="beep(69)">Beep</button>
+    <canvas id="viz" width="320" height="60"></canvas>
+    <ol id="list"></ol>
+</body>
+<div class="mini">
+    <input type="range" id="seek" min="0" max="1000" value="0">
+    <span id="miniTime">0:00 / 0:00</span><span id="miniTitle">Pick a track</span><button id="miniPlay">Play</button>
+    <button id="prevBtn">Prev</button>
+    <button id="nextBtn">Next</button>
+    <button id="shuffleBtn">Shuffle</button>
+    <button id="repeatBtn">Repeat: off</button>
+</div>
+<script src="scripts.js"></script>
+</html>
