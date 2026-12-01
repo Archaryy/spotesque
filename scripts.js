@@ -119,6 +119,7 @@ function tick() {
     const el = Math.min(Math.max(ctx.currentTime - startTime, 0), d);
     miniTime.textContent = fmt(el) + ' / ' + fmt(d);
     if (!seeking) seek.value = el / d * 1000;
+    seek.style.setProperty('--p', (el / d * 100) + '%');
   }
   requestAnimationFrame(tick);
 }
@@ -130,11 +131,12 @@ const save = () => { try { localStorage.setItem('liked', JSON.stringify([...like
 
 function renderList() {
   list.innerHTML = TRACKS.map((t, i) => `
-    <li data-play="${i}" class="${i === cur ? 'on' : ''}">
-      ${t.title} · ${t.bpm} BPM
-      <button data-like="${t.id}">${liked.has(t.id) ? '♥' : '♡'}</button>
-      <button data-queue="${i}">+ Next</button>
-    </li>`).join('');
+  <li data-play="${i}" class="${i === cur ? 'on' : ''}">
+    <span class="cover" style="--h:${(i * 67 + 200) % 360}"></span>
+    <span class="info"><b>${t.title}</b><small>${t.bpm} BPM · ${t.scale}</small></span>
+    <button data-like="${t.id}">${liked.has(t.id) ? '♥' : '♡'}</button>
+    <button data-queue="${i}">+ Next</button>
+  </li>`).join('');
 }
 
 let shuffle = false, repeat = 'off';
@@ -226,6 +228,7 @@ function showMini() {
   queueList.innerHTML = queue.length
   ? queue.map(i => `<li>${TRACKS[i].title}</li>`).join('')
   : '<li>Queue is empty</li>';
+  sheet.style.setProperty('--h', (cur * 67 + 200) % 360);
 }
 miniPlay.addEventListener('click', togglePlay);
 
