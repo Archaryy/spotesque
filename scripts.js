@@ -1,4 +1,4 @@
-const SCALES = { minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11] };
+const SCALES = { minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11], pentatonic: [0, 3, 5, 7, 10] };
 const DRUMS = {
   chill: { kick:[0,10],      snare:[4,12], hat:[2,6,10,14] },
   four:  { kick:[0,4,8,12],  snare:[4,12], hat:[2,6,10,14] },
@@ -9,6 +9,22 @@ const TRACKS = [
   { id: 'mango-season', title:'Mango Season', bpm:108, root:60, bars:8, drums:'four', prog:[0,3,4,3], bass:[0,6,8,14],scale:'major', wave:'square',
     lead:[0,null,2,null,4,2,null,4,5,null,4,null,2,null,0,null] },
 ];
+const draft = {
+  id: 'draft', 
+  title: 'My Track',
+  bpm: 100,
+  root: 57,
+  scale: 'minor',
+  wave: 'triangle',
+  bars: 4,
+  drums: 'chill',
+  prog: [0],
+  bass: [0, 8],
+  lead: [0, null, 2, null, 4, null, 2, null, 0, null, 2, null, 4, null, null, null],
+};
+TRACKS.push(draft);
+const draftIndex = TRACKS.indexOf(draft);
+
 function degreeToMidi(t, d) {
   const sc = SCALES[t.scale], n = sc.length;
   return t.root + Math.floor(d / n) * 12 + sc[((d % n) + n) % n];
@@ -298,3 +314,36 @@ miniTitle.addEventListener('click', () => { sheet.hidden = false; });
 closeSheet.addEventListener('click', () => { sheet.hidden = true; });
 sheetPlay.addEventListener('click', togglePlay);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') sheet.hidden = true; });
+
+const ROWS = 8;
+function renderGrid() {
+  let html = '';
+  for (let d = ROWS - 1; d >= 0; d--) {          // top row = highest note
+    for (let s = 0; s < 16; s++) {
+      html += `<button data-s="${s}" data-d="${d}" class="${draft.lead[s] === d ? 'on' : ''}"></button>`;
+    }
+  }
+  grid.innerHTML = html;
+}
+grid.addEventListener('click', e => {
+  const b = e.target.closest('[data-s]');
+  if (!b) return;
+  const s = +b.dataset.s, d = +b.dataset.d;
+  draft.lead[s] = draft.lead[s] === d ? null : d;   // tap again to clear
+  renderGrid();
+});
+renderGrid();
+
+function restartIfDraft() { if (cur === draftIndex && playing) play(cur); }
+bpmIn.addEventListener('change', () => { draft.bpm = +bpmIn.value; renderList(); restartIfDraft(); });
+scaleIn.addEventListener('change', () => { draft.scale = scaleIn.value; });
+waveIn.addEventListener('change',  () => { draft.wave  = waveIn.value; });
+drumsIn.addEventListener('change', () => { draft.drums = drumsIn.value; });
+
+previewBtn.addEventListener('click', () => play(draftIndex()));
+copyBtn.addEventListener('click', async () => {
+  const text = JSON.stringify(draft);
+  out.textContent = text;
+  try { await navigator.clipboard.writeText(text); copyBtn.textContent = 'Copied'; }
+  catch (e) { copyBtn.textContent = 'Select the text below'; }   // clipboard can be blocked
+});

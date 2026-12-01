@@ -13,6 +13,15 @@
     <button onclick="beep(69)">Beep</button>
     <canvas id="viz" width="320" height="60"></canvas>
     <ol id="list"></ol>
+    <h2>Track maker</h2>
+    <div id="gridWrap"><div id="grid"></div></div>
+    <label>BPM <input id="bpmIn" type="range" min="60" max="160" value="100"></label>
+    <label>Scale <select id="scaleIn"><option>minor</option><option>major</option><option>pentatonic</option></select></label>
+   <select id="waveIn"><option>triangle</option><option>sine</option><option>square</option><option>sawtooth</option></select>
+    <select id="drumsIn"><option>chill</option><option>four</option></select>
+    <button id="previewBtn">Preview</button>
+    <button id="copyBtn">Copy JSON</button>
+    <pre id="out"></pre>
 </body>
 <div class="mini">
     <input type="range" id="seek" min="0" max="1000" value="0">

@@ -10,3 +10,7 @@ body { padding-bottom: 80px; }
 #viz { width: 100%; height: 60px; }
 .mini { flex-wrap: wrap; gap: 8px; } and .mini button.on { color: var(--accent); }
 #sheet { position: fixed; inset: 0; z-index: 10; background: var(--bg); padding: 24px; }
+#gridWrap { overflow-x: auto; }
+#grid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; min-width: 480px; }
+#grid button { aspect-ratio: 1; border: 0; padding: 0; background: #272b35; }
+#grid button.on { background: var(--accent); }
