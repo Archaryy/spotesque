@@ -168,9 +168,7 @@ list.addEventListener('click', e => {
 
   // Play track
   const li = e.target.closest('[data-play]');
-  if (li) {
-    play(Number(li.dataset.play));
-  }
+  if (li) { activeList = 'all'; play(+li.dataset.play); }
 });
 
 renderList();
@@ -248,22 +246,23 @@ function togglePlay() {
 function pickNext(auto) {
   if (auto && repeat === 'one') return cur;
   if (queue.length) return queue.shift();
-  if (shuffle && TRACKS.length > 1) {
+  const L = listIndexes();
+  if (!L.length) return -1;
+  if (shuffle && L.length > 1) {
     let i;
-    do {
-      i = Math.floor(Math.random() * TRACKS.length);
-    } while (i === cur);
-
+    do { i = L[Math.floor(Math.random() * L.length)]; } while (i === cur);
     return i;
   }
+  const nextPos = L.indexOf(cur) + 1;           // indexOf gives -1 if cur isn't in L
+  if (nextPos >= L.length) return (auto && repeat === 'off') ? -1 : L[0];
+  return L[nextPos];
+}
 
-  const i = cur + 1;
-
-  if (i >= TRACKS.length) {
-    return (auto && repeat === 'off') ? -1 : 0;
-  }
-
-  return i;
+function prev() {
+  if (cur < 0) return;
+  if (ctx.currentTime - startTime > 3) return play(cur);
+  const L = listIndexes(), pos = L.indexOf(cur);
+  play(L[(pos - 1 + L.length) % L.length] ?? cur);
 }
 
 function next(auto = false) {
@@ -287,19 +286,6 @@ function stop() {
 
   showMini();
   renderList();
-}
-
-function prev() {
-  if (cur < 0) return;
-
-  const elapsed = ctx.currentTime - startTime;
-
-  if (elapsed > 3) {
-    play(cur);
-  } else {
-    const previous = (cur - 1 + TRACKS.length) % TRACKS.length;
-    play(previous);
-  }
 }
 
 prevBtn.addEventListener('click', prev);
@@ -340,10 +326,72 @@ scaleIn.addEventListener('change', () => { draft.scale = scaleIn.value; });
 waveIn.addEventListener('change',  () => { draft.wave  = waveIn.value; });
 drumsIn.addEventListener('change', () => { draft.drums = drumsIn.value; });
 
-previewBtn.addEventListener('click', () => play(draftIndex()));
+previewBtn.addEventListener('click', () => play(draftIndex));
 copyBtn.addEventListener('click', async () => {
   const text = JSON.stringify(draft);
   out.textContent = text;
   try { await navigator.clipboard.writeText(text); copyBtn.textContent = 'Copied'; }
   catch (e) { copyBtn.textContent = 'Select the text below'; }   // clipboard can be blocked
 });
+
+let playlists = [];
+try { playlists = JSON.parse(localStorage.getItem('playlists') || '[]'); }
+catch (e) {}
+const savePlaylists = () => { try { localStorage.setItem('playlists', JSON.stringify(playlists)); } catch (e) {} };
+const titleOf = id => (TRACKS.find(t => t.id === id) || { title: '(missing)' }).title;
+let activeList = 'all';
+
+function renderPlaylists() {
+  plBox.innerHTML = playlists.map(p => `
+    <div class="pl">
+      <strong>${p.name}</strong>
+      <button data-plplay="${p.id}">Play</button>
+      <button data-pldel="${p.id}">Delete</button>
+      <ol>
+        ${p.ids.map((id, n) =>
+          `<li>${titleOf(id)} <button data-plrm="${p.id}" data-n="${n}">✕</button></li>`).join('')}
+      </ol>
+      <select id="sel-${p.id}">
+        ${TRACKS.map(t => `<option value="${t.id}">${t.title}</option>`).join('')}
+      </select>
+      <button data-pladd="${p.id}">Add</button>
+    </div>`).join('') || '<p>No playlists yet.</p>';
+}
+
+plCreate.addEventListener('click', () => {
+  const name = plName.value.trim();
+  if (!name) return;
+  playlists.push({ id: 'pl' + Date.now(), name, ids: [] });
+  plName.value = '';
+  savePlaylists(); renderPlaylists();
+});
+renderPlaylists();
+
+plBox.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.plplay) {
+    const p = playlists.find(p => p.id === d.plplay);
+    const first = p ? TRACKS.findIndex(t => t.id === p.ids[0]) : -1;
+    if (first >= 0)  {activeList = p.id; play(first); }
+    return;
+  }
+  if (d.pldel) {
+    playlists = playlists.filter(p => p.id !== d.pldel);
+    if (activeList === d.pldel) activeList = 'all';
+  }
+  if (d.plrm) {
+    playlists.find(p => p.id === d.plrm).ids.splice(+d.n, 1);
+  }
+  if (d.pladd) {
+    playlists.find(p => p.id === d.pladd).ids.push(document.getElementById('sel-' + d.pladd).value); 
+  }
+  savePlaylists(); renderPlaylists();
+});
+
+function listIndexes() {
+  if (activeList === 'all') return TRACKS.map((_, i) => i);
+  const p = playlists.find(p => p.id === activeList);
+  return p ? p.ids.map(id => TRACKS.findIndex(t => t.id === id)).filter(i => i >= 0) : [];
+}

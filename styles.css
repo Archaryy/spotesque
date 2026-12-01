@@ -14,3 +14,4 @@ body { padding-bottom: 80px; }
 #grid { display: grid; grid-template-columns: repeat(16, 1fr); gap: 2px; min-width: 480px; }
 #grid button { aspect-ratio: 1; border: 0; padding: 0; background: #272b35; }
 #grid button.on { background: var(--accent); }
+.pl { border-top: 1px solid #272b35; padding: 12px 0; }
