@@ -1,8 +1,34 @@
-const SCALES = { minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11], pentatonic: [0, 3, 5, 7, 10] };
+const SCALES = { minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11], pentatonic: [0, 3, 5, 7, 10], dorian: [0, 2, 3, 5, 7, 9, 10] };
 const DRUMS = {
   chill: { kick:[0,10],      snare:[4,12], hat:[2,6,10,14] },
   four:  { kick:[0,4,8,12],  snare:[4,12], hat:[2,6,10,14] },
 };
+const pick = (rnd, arr) => arr[Math.floor(rnd() * arr.length)];
+const WORDS_A = ['Night', 'Paper', 'Neon', 'Slow', 'Golden', 'Static', 'Tidal', 'Velvet'];
+const WORDS_B = ['Bus', 'Planes', 'Harbor', 'Garden', 'Signal', 'Market', 'Tram', 'Lantern'];
+
+function generateTrack(seed) {
+  const rnd = mulberry32(seed);
+  let d = 3;
+  const lead = Array.from({ length: 16 }, (_, s) => {
+    if (rnd() > (s % 4 === 0 ? 0.7 : 0.25)) return null;       // beats are likelier to have a note
+    d = Math.min(7, Math.max(0, d + Math.floor(rnd() * 5) - 2));   // walk up or down by up to 2
+    return d;
+  });
+  return {
+    id: 'seed-' + seed, seed,
+    title: pick(rnd, WORDS_A) + ' ' + pick(rnd, WORDS_B),
+    bpm: 70 + Math.floor(rnd() * 70),
+    root: 48 + Math.floor(rnd() * 12),
+    scale: pick(rnd, Object.keys(SCALES)),
+    wave: pick(rnd, ['triangle', 'sine', 'square', 'sawtooth']),
+    bars: 8,
+    drums: pick(rnd, Object.keys(DRUMS)),
+    prog: pick(rnd, [[0, -2, -4, -3], [0, 3, 4, 3], [0, 4, 5, 3], [0, 2, 3, 4]]),
+    bass: pick(rnd, [[0, 8], [0, 6, 8, 14], [0, 3, 6, 8, 11, 14]]),
+    lead,
+  };
+}
 const TRACKS = [
   { id: 'night-bus', title:'Night Bus', bpm:92, root:57, bars: 8, drums: 'chill', prog:[0, -2, -4, -3], bass: [0, 8], scale:'minor', wave:'triangle',
     lead:[4,null,null,2,null,null,0,null,2,null,4,null,null,null,null,null] },
@@ -24,6 +50,34 @@ const draft = {
 };
 TRACKS.push(draft);
 const draftIndex = TRACKS.indexOf(draft);
+let seeds = [];
+try { seeds = JSON.parse(localStorage.getItem('seeds') || '[]'); } catch (e) {}
+const saveSeeds = () => { try { localStorage.setItem('seeds', JSON.stringify(seeds)); } catch (e) {} };
+
+function addSeed(seed) {                       // build the track for a seed, once
+  const id = 'seed-' + seed;
+  let i = TRACKS.findIndex(t => t.id === id);
+  if (i < 0) { TRACKS.push(generateTrack(seed)); i = TRACKS.length - 1; }
+  return i;
+}
+function generateNew() {
+  let seed;
+  do {
+    seed = Math.floor(Math.random() * 99999) + 1;
+  } while (seeds.includes(seed)); //avoid duplicated seed  
+  seeds.push(seed); saveSeeds();
+  return addSeed(seed);
+}
+seeds.forEach(seed => addSeed(seed));          // rebuild saved tracks on load
+
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;   // a number from 0 up to (not including) 1
+  };
+}
 
 function degreeToMidi(t, d) {
   const sc = SCALES[t.scale], n = sc.length;
@@ -35,6 +89,9 @@ let ctx, bus, analyser;
 
 function beep(midi) {
     ensureAudio();
+    const type = cur >= 0
+    ? TRACKS[cur].wave
+    : draft.wave;
     note(ctx.currentTime, midi, 0.4, 'triangle');
 }
 
@@ -86,7 +143,7 @@ function schedule() {
   const t = TRACKS[cur], total = t.bars * 16;
   while (nextStep < total) {
     const when = startTime + nextStep * stepDur(t);
-    if (when > ctx.currentTime + 0.15) break;
+    if (when > ctx.currentTime + 0.2) break;
     if (when >= ctx.currentTime) playStep(t, nextStep, when);
     nextStep++;
   }
@@ -139,7 +196,7 @@ function renderList() {
   </li>`).join('');
 }
 
-let shuffle = false, repeat = 'off';
+let shuffle = false, repeat = 'off';  let radio = false;
 const queue = [];
 
 list.addEventListener('click', e => {
@@ -232,7 +289,7 @@ function showMini() {
 }
 miniPlay.addEventListener('click', togglePlay);
 
-function togglePlay() {
+async function togglePlay() {
   if (cur < 0) return play(0);
 
   if (playing) {
@@ -249,6 +306,13 @@ function togglePlay() {
 function pickNext(auto) {
   if (auto && repeat === 'one') return cur;
   if (queue.length) return queue.shift();
+  if (radio) return generateNew();
+
+  radioBtn.addEventListener('click', () => {
+    radio = !radio;
+    radioBtn.classList.toggle('on', radio);
+    if (radio && !playing) { activeList = 'all'; play(generateNew()); }
+  });
   const L = listIndexes();
   if (!L.length) return -1;
   if (shuffle && L.length > 1) {
@@ -263,9 +327,14 @@ function pickNext(auto) {
 
 function prev() {
   if (cur < 0) return;
-  if (ctx.currentTime - startTime > 3) return play(cur);
-  const L = listIndexes(), pos = L.indexOf(cur);
-  play(L[(pos - 1 + L.length) % L.length] ?? cur);
+  if (ctx.currentTime - startTime > 3) {
+    return play(cur);
+  }
+  const L = listIndexes();
+  if (!L.length) return;
+  const pos = L.indexOf(cur);
+  if (pos < 0) return play(cur);
+  play(L[(pos - 1 + L.length) % L.length]);
 }
 
 function next(auto = false) {
@@ -303,6 +372,11 @@ miniTitle.addEventListener('click', () => { sheet.hidden = false; });
 closeSheet.addEventListener('click', () => { sheet.hidden = true; });
 sheetPlay.addEventListener('click', togglePlay);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') sheet.hidden = true; });
+genBtn.addEventListener('click', () => {
+  const i = generateNew();
+  activeList = 'all';
+  play(i);
+});
 
 const ROWS = 8;
 function renderGrid() {
@@ -324,10 +398,20 @@ grid.addEventListener('click', e => {
 renderGrid();
 
 function restartIfDraft() { if (cur === draftIndex && playing) play(cur); }
-bpmIn.addEventListener('change', () => { draft.bpm = +bpmIn.value; renderList(); restartIfDraft(); });
-scaleIn.addEventListener('change', () => { draft.scale = scaleIn.value; });
-waveIn.addEventListener('change',  () => { draft.wave  = waveIn.value; });
-drumsIn.addEventListener('change', () => { draft.drums = drumsIn.value; });
+bpmIn.addEventListener('change', () => { 
+  draft.bpm = +bpmIn.value; renderList(); restartIfDraft(); });
+scaleIn.addEventListener('change', () => {
+  draft.scale = scaleIn.value;
+  restartIfDraft();
+});
+waveIn.addEventListener('change', () => {
+  draft.wave = waveIn.value;
+  restartIfDraft();
+});
+drumsIn.addEventListener('change', () => {
+  draft.drums = drumsIn.value;
+  restartIfDraft();
+});
 
 previewBtn.addEventListener('click', () => play(draftIndex));
 copyBtn.addEventListener('click', async () => {
@@ -347,7 +431,7 @@ let activeList = 'all';
 function renderPlaylists() {
   plBox.innerHTML = playlists.map(p => `
     <div class="pl">
-      <strong>${p.name}</strong>
+      <strong>${escapeHTML(p.name)}</strong>
       <button data-plplay="${p.id}">Play</button>
       <button data-pldel="${p.id}">Delete</button>
       <ol>
@@ -397,4 +481,13 @@ function listIndexes() {
   if (activeList === 'all') return TRACKS.map((_, i) => i);
   const p = playlists.find(p => p.id === activeList);
   return p ? p.ids.map(id => TRACKS.findIndex(t => t.id === id)).filter(i => i >= 0) : [];
+}
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[char]);
 }
