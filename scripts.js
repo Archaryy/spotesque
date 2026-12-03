@@ -1,3 +1,11 @@
+let toastTimer;
+function toast(msg) {
+  notice.textContent = msg; notice.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { notice.hidden = true; }, 2600);
+}
+const hueOf = i => (i * 67 + 200) % 360;
+
 const SCALES = { minor:[0,2,3,5,7,8,10], major:[0,2,4,5,7,9,11], pentatonic: [0, 3, 5, 7, 10], dorian: [0, 2, 3, 5, 7, 9, 10] };
 const DRUMS = {
   chill: { kick:[0,10],      snare:[4,12], hat:[2,6,10,14] },
@@ -136,9 +144,10 @@ function loadFromHash() {
       }
     }
   } catch (e) { /* a broken link is ignored */ }
-  notice.textContent = added ? 'Added a track from a link. Find it at the end of the list.' : '';
+  if (added) toast('Added a track from a link. Find it at the end of the list.');
 }
-window.addEventListener('hashchange', () => { loadFromHash(); renderList(); });
+window.addEventListener('hashchange', () => { loadFromHash(); renderList(); renderPlaylists(); });
+loadFromHash();
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -256,7 +265,7 @@ function drawViz() {
   if (!analyser) return;
   analyser.getByteFrequencyData(freq);          // 0..255 per frequency, low to high
   g.clearRect(0, 0, viz.width, viz.height);
-  g.fillStyle = '#ff6a3d';
+  g.fillStyle = 'rgba(255,255,255,.9)';
   const n = 28, bw = viz.width / n;
   for (let i = 0; i < n; i++) {
     const h = Math.max(2, freq[i + 1] / 255 * viz.height);
@@ -272,6 +281,10 @@ function tick() {
     miniTime.textContent = fmt(el) + ' / ' + fmt(d);
     if (!seeking) seek.value = el / d * 1000;
     seek.style.setProperty('--p', (el / d * 100) + '%');
+    miniBar.style.transform = 'scaleX(' + (el / d) + ')';
+    const onDraft = cur === draftIndex && playing;
+    if (playhead.hidden === onDraft) playhead.hidden = !onDraft;
+    if (onDraft) playhead.style.setProperty('--step', Math.floor(el / stepDur(t)) % 16);
   }
   requestAnimationFrame(tick);
 }
@@ -293,19 +306,22 @@ function visibleIndexes() {
   return idx;                                   // 'added' keeps the original order
 }
 function renderList() {
-  list.innerHTML = visibleIndexes().map(i => {
-    const t = TRACKS[i];
-
+  const idx = visibleIndexes();
+  listCount.textContent = idx.length;
+  list.innerHTML = idx.map(i => {
+    const t = TRACKS[i], isLiked = liked.has(t.id);
     return `
       <li data-play="${i}" class="${i === cur ? 'on' : ''}">
-        <span>${escapeHTML(t.title)}</span>
-        <span>${t.bpm} BPM</span>
-        <button data-like="${escapeHTML(t.id)}">
-          ${liked.has(t.id) ? '♥' : '♡'}
+        <span class="cover" style="--h:${hueOf(i)}"><span class="eq"><i></i><i></i><i></i></span></span>
+        <span class="info"><b>${escapeHTML(t.title)}</b><small>${t.bpm} BPM · ${escapeHTML(t.scale)}</small></span>
+        <button class="icon" data-like="${escapeHTML(t.id)}" aria-pressed="${isLiked}" aria-label="${isLiked ? 'Unlike' : 'Like'} ${escapeHTML(t.title)}">
+          <svg class="ic"><use href="#i-heart"/></svg>
         </button>
-        <button data-queue="${i}">Add to queue</button>
+        <button class="icon" data-queue="${i}" aria-label="Add ${escapeHTML(t.title)} to queue">
+          <svg class="ic"><use href="#i-plus"/></svg>
+        </button>
       </li>`;
-  }).join('') || '<li class="empty">No tracks match.</li>';
+  }).join('') || `<li class="empty">${onlyLiked ? 'No liked tracks yet. Tap the heart on a track.' : 'No tracks match.'}</li>`;
 }
 
 let shuffle = false, repeat = 'off';  let radio = false;
@@ -331,6 +347,7 @@ list.addEventListener('click', e => {
 
     if (index >= 0 && index < TRACKS.length) {
       queue.push(index);
+      toast('Added "' + TRACKS[index].title + '" to queue');
       showMini();
     }
 
@@ -386,18 +403,34 @@ function playStep(t, step, when) {
   if (l !== null) note(when, degreeToMidi(t, l + chord) + 12, dur * 2.5, t.wave);
 }
 
+const ICON_PLAY  = '<svg class="ic fill"><use href="#i-play"/></svg>';
+const ICON_PAUSE = '<svg class="ic fill"><use href="#i-pause"/></svg>';
+let shownCur = null;
 function showMini() {
-  miniTitle.textContent = cur < 0 ? 'Pick a track' : TRACKS[cur].title;
-  miniPlay.textContent = playing ? 'Pause' : 'Play';
-  shuffleBtn.classList.toggle('on', shuffle);
-  repeatBtn.textContent = 'Repeat: ' + repeat;
-  sheetTitle.textContent = cur < 0 ? 'Nothing playing' : TRACKS[cur].title;
-  sheetMeta.textContent  = cur < 0 ? '' : `${TRACKS[cur].bpm} BPM · ${TRACKS[cur].scale}`;
-  sheetPlay.textContent  = playing ? 'Pause' : 'Play';
+  const t = cur < 0 ? null : TRACKS[cur];
+  miniTitle.textContent = t ? t.title : 'Pick a track';
+  miniMeta.textContent  = t ? `${t.bpm} BPM · ${t.scale}` : 'Tap any track to start';
+  for (const b of [miniPlay, sheetPlay]) {
+    b.innerHTML = playing ? ICON_PAUSE : ICON_PLAY;
+    b.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  }
+  shuffleBtn.setAttribute('aria-pressed', shuffle);
+  repeatBtn.dataset.mode = repeat;
+  repeatBtn.setAttribute('aria-pressed', repeat !== 'off');
+  repeatBtn.setAttribute('aria-label', 'Repeat ' + repeat);
+  sheetTitle.textContent = t ? t.title : 'Nothing playing';
+  sheetMeta.textContent  = t ? `${t.bpm} BPM · ${t.scale} · ${t.wave}` : '';
+  queueCount.textContent = queue.length;
   queueList.innerHTML = queue.length
-  ? queue.map(i => `<li>${escapeHTML(TRACKS[i].title)}</li>`).join('')
-  : '<li>Queue is empty</li>';
-  sheet.style.setProperty('--h', (cur * 67 + 200) % 360);
+    ? queue.map(i => `<li>${escapeHTML(TRACKS[i].title)}</li>`).join('')
+    : '<li>Queue is empty</li>';
+  document.body.dataset.playing = playing;
+  document.body.style.setProperty('--h', cur < 0 ? 20 : hueOf(cur));
+  if (!t) {
+    miniBar.style.transform = 'scaleX(0)'; seek.value = 0; seek.style.setProperty('--p', '0%');
+    miniTime.textContent = '0:00 / 0:00';
+  }
+  if (shownCur !== cur) { shownCur = cur; shareMsg.textContent = ''; }
 }
 miniPlay.addEventListener('click', togglePlay);
 
@@ -478,19 +511,24 @@ searchIn.addEventListener('input', () => { query = searchIn.value; renderList();
 sortIn.addEventListener('change', () => { sortBy = sortIn.value; renderList(); });
 likedOnly.addEventListener('click', () => {
   onlyLiked = !onlyLiked;
-  likedOnly.classList.toggle('on', onlyLiked);
+  likedOnly.setAttribute('aria-pressed', onlyLiked);
   renderList();
 });
 
 radioBtn.addEventListener('click', () => {
   radio = !radio;
-  radioBtn.classList.toggle('on', radio);
+  radioBtn.setAttribute('aria-pressed', radio);
   if (radio && !playing) { activeList = 'all'; play(generateNew()); }
 });
-miniTitle.addEventListener('click', () => { sheet.hidden = false; });
-closeSheet.addEventListener('click', () => { sheet.hidden = true; });
+function setSheet(open) {
+  sheet.hidden = !open;
+  document.body.classList.toggle('sheet-open', open);
+  (open ? closeSheet : miniOpen).focus();
+}
+miniOpen.addEventListener('click', () => setSheet(true));
+closeSheet.addEventListener('click', () => setSheet(false));
 sheetPlay.addEventListener('click', togglePlay);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') sheet.hidden = true; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) setSheet(false); });
 genBtn.addEventListener('click', () => {
   const i = generateNew();
   activeList = 'all';
@@ -512,14 +550,20 @@ grid.addEventListener('click', e => {
   if (!b) return;
   const s = +b.dataset.s, d = +b.dataset.d;
   draft.lead[s] = draft.lead[s] === d ? null : d;   // tap again to clear
-  renderGrid();
-  restartIfDraft();
+  renderGrid();               // the scheduler reads draft.lead live, so no restart needed
 });
 renderGrid();
 
 function restartIfDraft() { if (cur === draftIndex && playing) play(cur); }
-bpmIn.addEventListener('change', () => { 
+function bpmUI() {
+  bpmVal.textContent = bpmIn.value;
+  bpmIn.style.setProperty('--p', (bpmIn.value - bpmIn.min) / (bpmIn.max - bpmIn.min) * 100 + '%');
+}
+bpmIn.addEventListener('input', bpmUI);                 // label follows the thumb
+bpmIn.addEventListener('change', () => {                // tempo is applied on release (restart keeps timing clean)
   draft.bpm = +bpmIn.value; renderList(); restartIfDraft(); });
+bpmIn.value = draft.bpm; bpmUI();
+clearBtn.addEventListener('click', () => { draft.lead = Array(16).fill(null); renderGrid(); });
 scaleIn.addEventListener('change', () => {
   draft.scale = scaleIn.value;
   restartIfDraft();
@@ -539,6 +583,7 @@ copyBtn.addEventListener('click', async () => {
   out.textContent = text;
   try { await navigator.clipboard.writeText(text); copyBtn.textContent = 'Copied'; }
   catch (e) { copyBtn.textContent = 'Select the text below'; }   // clipboard can be blocked
+  setTimeout(() => { copyBtn.textContent = 'Copy JSON'; }, 1800);
 });
 
 let playlists = [];
@@ -549,20 +594,27 @@ const titleOf = id => (TRACKS.find(t => t.id === id) || { title: '(missing)' }).
 let activeList = 'all';
 
 function renderPlaylists() {
-  plBox.innerHTML = playlists.map(p => `
+  plBox.innerHTML = playlists.map(p => {
+    const id = escapeHTML(p.id), n = p.ids.length;
+    return `
     <div class="pl">
-      <strong>${escapeHTML(p.name)}</strong>
-      <button data-plplay="${escapeHTML(p.id)}">Play</button>
-      <button data-pldel="${escapeHTML(p.id)}">Delete</button>
-      <ol>
-        ${p.ids.map((id, n) =>
-          `<li>${escapeHTML(titleOf(id))} <button data-plrm="${escapeHTML(p.id)}" data-n="${n}">✕</button></li>`).join('')}
-      </ol>
-      <select id="sel-${escapeHTML(p.id)}">
-        ${TRACKS.map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.title)}</option>`).join('')}
-      </select>
-      <button data-pladd="${escapeHTML(p.id)}">Add</button>
-    </div>`).join('') || '<p>No playlists yet.</p>';
+      <div class="pl-head">
+        <strong>${escapeHTML(p.name)}</strong>
+        <small>${n} track${n === 1 ? '' : 's'}</small>
+        ${n ? `<button data-plplay="${id}">Play</button>` : ''}
+        <button data-pldel="${id}">Delete</button>
+      </div>
+      ${n ? `<ol>${p.ids.map((tid, i) =>
+        `<li><span>${escapeHTML(titleOf(tid))}</span><button data-plrm="${id}" data-n="${i}" aria-label="Remove from playlist">✕</button></li>`).join('')}</ol>`
+        : '<p class="pl-empty">Empty. Pick a track below and press Add.</p>'}
+      <div class="add">
+        <select id="sel-${id}" aria-label="Track to add">
+          ${TRACKS.map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.title)}</option>`).join('')}
+        </select>
+        <button data-pladd="${id}">Add</button>
+      </div>
+    </div>`;
+  }).join('') || '<p class="pl-empty">No playlists yet. Name one above and press Create.</p>';
 }
 
 plCreate.addEventListener('click', () => {
@@ -585,6 +637,11 @@ plBox.addEventListener('click', e => {
     return;
   }
   if (d.pldel) {
+    if (d.sure !== 'true') {                       // two taps to delete, no accidents
+      b.dataset.sure = 'true'; b.textContent = 'Tap again to delete';
+      setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Delete'; } }, 3000);
+      return;
+    }
     playlists = playlists.filter(p => p.id !== d.pldel);
     if (activeList === d.pldel) activeList = 'all';
   }
@@ -592,7 +649,8 @@ plBox.addEventListener('click', e => {
     playlists.find(p => p.id === d.plrm).ids.splice(+d.n, 1);
   }
   if (d.pladd) {
-    playlists.find(p => p.id === d.pladd).ids.push(document.getElementById('sel-' + d.pladd).value); 
+    playlists.find(p => p.id === d.pladd).ids.push(document.getElementById('sel-' + d.pladd).value);
+    toast('Added to playlist');
   }
   savePlaylists(); renderPlaylists();
 });
@@ -621,3 +679,16 @@ shareBtn.addEventListener('click', async () => {
     if (e.name !== 'AbortError') shareMsg.textContent = url;      // cancelling the sheet is not an error
   }
 });
+plName.addEventListener('keydown', e => { if (e.key === 'Enter') plCreate.click(); });
+
+function showTab(name) {
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+  document.querySelectorAll('.tabpane').forEach(p => { p.hidden = p.id !== 'tab-' + name; });
+  window.scrollTo(0, 0);
+}
+document.querySelector('.tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-tab]');
+  if (b) showTab(b.dataset.tab);
+});
+
+showMini();
