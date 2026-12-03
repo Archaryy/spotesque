@@ -6,6 +6,12 @@ const DRUMS = {
 const pick = (rnd, arr) => arr[Math.floor(rnd() * arr.length)];
 const WORDS_A = ['Night', 'Paper', 'Neon', 'Slow', 'Golden', 'Static', 'Tidal', 'Velvet'];
 const WORDS_B = ['Bus', 'Planes', 'Harbor', 'Garden', 'Signal', 'Market', 'Tram', 'Lantern'];
+const WAVE_GAIN = {
+  sine: 0.2,
+  triangle: 0.2,
+  square: 0.12,
+  sawtooth: 0.10,
+};
 
 function generateTrack(seed) {
   const rnd = mulberry32(seed);
@@ -92,17 +98,22 @@ function beep(midi) {
     const type = cur >= 0
     ? TRACKS[cur].wave
     : draft.wave;
-    note(ctx.currentTime, midi, 0.4, 'triangle');
+    note(ctx.currentTime, midi, 0.4, type);
 }
 
 function note(when, midi, dur, type) {
-  const o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = type; o.frequency.value = midiToHz(midi);
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = type;
+  o.frequency.value = midiToHz(midi);
+  const volume = WAVE_GAIN[type] ?? 0.15;
   g.gain.setValueAtTime(0.0001, when);
-  g.gain.exponentialRampToValueAtTime(0.2, when + 0.01);   // quick fade in
-  g.gain.exponentialRampToValueAtTime(0.0001, when + dur); // fade out
+  g.gain.exponentialRampToValueAtTime(volume, when + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+
   o.connect(g).connect(bus || ctx.destination);
-  o.start(when); o.stop(when + dur + 0.05);
+  o.start(when);
+  o.stop(when + dur + 0.05);
 }
 
 let cur = -1, startTime = 0, nextStep = 0, timer = null, playing = false;
@@ -110,6 +121,26 @@ const stepDur = t => 60 / t.bpm / 4;
 const totalSteps = t => t.bars * 16;
 const duration  = t => totalSteps(t) * stepDur(t);      // seconds
 const fmt = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+let recent = [];
+try { recent = JSON.parse(localStorage.getItem('recent') || '[]'); } catch (e) {}
+
+function remember(id) {
+  recent = [id, ...recent.filter(x => x !== id)].slice(0, 8);     // newest first, no duplicates
+  try { localStorage.setItem('recent', JSON.stringify(recent)); } catch (e) {}
+  renderRecent();
+}
+function renderRecent() {
+  recentBox.innerHTML = recent.map(id => {
+    const i = TRACKS.findIndex(t => t.id === id);
+    return i < 0 ? '' : `<button data-recent="${i}">${escapeHTML(TRACKS[i].title)}</button>`;
+  }).join('') || '<small>Nothing played yet.</small>';
+}
+recentBox.addEventListener('click', e => {
+  const b = e.target.closest('[data-recent]');
+  if (b) { activeList = 'all'; play(+b.dataset.recent); }
+});
+renderRecent();
 
 function play(i, offset = 0) {
   ensureAudio();
@@ -129,6 +160,7 @@ function play(i, offset = 0) {
   playing = true;
 
   const t = TRACKS[i];
+  remember(t.id);
   nextStep = Math.floor(offset / stepDur(t));
   startTime = ctx.currentTime + 0.1 - offset;
 
@@ -186,14 +218,31 @@ let liked = new Set();
 try { liked = new Set(JSON.parse(localStorage.getItem('liked') || '[]')); } catch (e) {}
 const save = () => { try { localStorage.setItem('liked', JSON.stringify([...liked])); } catch (e) {} };
 
+let query = '', sortBy = 'added', onlyLiked = false;
+
+function visibleIndexes() {
+  let idx = TRACKS.map((_, i) => i);
+  const q = query.trim().toLowerCase();
+  if (q) idx = idx.filter(i => TRACKS[i].title.toLowerCase().includes(q));
+  if (onlyLiked) idx = idx.filter(i => liked.has(TRACKS[i].id));
+  if (sortBy === 'title') idx.sort((a, b) => TRACKS[a].title.localeCompare(TRACKS[b].title));
+  if (sortBy === 'bpm')   idx.sort((a, b) => TRACKS[a].bpm - TRACKS[b].bpm);
+  return idx;                                   // 'added' keeps the original order
+}
 function renderList() {
-  list.innerHTML = TRACKS.map((t, i) => `
-  <li data-play="${i}" class="${i === cur ? 'on' : ''}">
-    <span class="cover" style="--h:${(i * 67 + 200) % 360}"></span>
-    <span class="info"><b>${t.title}</b><small>${t.bpm} BPM · ${t.scale}</small></span>
-    <button data-like="${t.id}">${liked.has(t.id) ? '♥' : '♡'}</button>
-    <button data-queue="${i}">+ Next</button>
-  </li>`).join('');
+  list.innerHTML = visibleIndexes().map(i => {
+    const t = TRACKS[i];
+
+    return `
+      <li data-play="${i}" class="${i === cur ? 'on' : ''}">
+        <span>${escapeHTML(t.title)}</span>
+        <span>${t.bpm} BPM</span>
+        <button data-like="${escapeHTML(t.id)}">
+          ${liked.has(t.id) ? '♥' : '♡'}
+        </button>
+        <button data-queue="${i}">Add to queue</button>
+      </li>`;
+  }).join('') || '<li class="empty">No tracks match.</li>';
 }
 
 let shuffle = false, repeat = 'off';  let radio = false;
@@ -283,7 +332,7 @@ function showMini() {
   sheetMeta.textContent  = cur < 0 ? '' : `${TRACKS[cur].bpm} BPM · ${TRACKS[cur].scale}`;
   sheetPlay.textContent  = playing ? 'Pause' : 'Play';
   queueList.innerHTML = queue.length
-  ? queue.map(i => `<li>${TRACKS[i].title}</li>`).join('')
+  ? queue.map(i => `<li>${escapeHTML(TRACKS[i].title)}</li>`).join('')
   : '<li>Queue is empty</li>';
   sheet.style.setProperty('--h', (cur * 67 + 200) % 360);
 }
@@ -297,7 +346,7 @@ async function togglePlay() {
     ctx.suspend();
     playing = false;
   } else {
-    ctx.resume();
+    await ctx.resume();
     playing = true;
     timer = setInterval(schedule, 25);
   }
@@ -308,11 +357,6 @@ function pickNext(auto) {
   if (queue.length) return queue.shift();
   if (radio) return generateNew();
 
-  radioBtn.addEventListener('click', () => {
-    radio = !radio;
-    radioBtn.classList.toggle('on', radio);
-    if (radio && !playing) { activeList = 'all'; play(generateNew()); }
-  });
   const L = listIndexes();
   if (!L.length) return -1;
   if (shuffle && L.length > 1) {
@@ -367,7 +411,19 @@ repeatBtn.addEventListener('click', () => {
   repeat = { off: 'all', all: 'one', one: 'off' }[repeat];
   showMini();
 });
+searchIn.addEventListener('input', () => { query = searchIn.value; renderList(); });
+sortIn.addEventListener('change', () => { sortBy = sortIn.value; renderList(); });
+likedOnly.addEventListener('click', () => {
+  onlyLiked = !onlyLiked;
+  likedOnly.classList.toggle('on', onlyLiked);
+  renderList();
+});
 
+radioBtn.addEventListener('click', () => {
+  radio = !radio;
+  radioBtn.classList.toggle('on', radio);
+  if (radio && !playing) { activeList = 'all'; play(generateNew()); }
+});
 miniTitle.addEventListener('click', () => { sheet.hidden = false; });
 closeSheet.addEventListener('click', () => { sheet.hidden = true; });
 sheetPlay.addEventListener('click', togglePlay);
@@ -394,6 +450,7 @@ grid.addEventListener('click', e => {
   const s = +b.dataset.s, d = +b.dataset.d;
   draft.lead[s] = draft.lead[s] === d ? null : d;   // tap again to clear
   renderGrid();
+  restartIfDraft();
 });
 renderGrid();
 
@@ -432,16 +489,16 @@ function renderPlaylists() {
   plBox.innerHTML = playlists.map(p => `
     <div class="pl">
       <strong>${escapeHTML(p.name)}</strong>
-      <button data-plplay="${p.id}">Play</button>
-      <button data-pldel="${p.id}">Delete</button>
+      <button data-plplay="${escapeHTML(p.id)}">Play</button>
+      <button data-pldel="${escapeHTML(p.id)}">Delete</button>
       <ol>
         ${p.ids.map((id, n) =>
-          `<li>${titleOf(id)} <button data-plrm="${p.id}" data-n="${n}">✕</button></li>`).join('')}
+          `<li>${escapeHTML(titleOf(id))} <button data-plrm="${escapeHTML(p.id)}" data-n="${n}">✕</button></li>`).join('')}
       </ol>
-      <select id="sel-${p.id}">
-        ${TRACKS.map(t => `<option value="${t.id}">${t.title}</option>`).join('')}
+      <select id="sel-${escapeHTML(p.id)}">
+        ${TRACKS.map(t => `<option value="${escapeHTML(t.id)}">${escapeHTML(t.title)}</option>`).join('')}
       </select>
-      <button data-pladd="${p.id}">Add</button>
+      <button data-pladd="${escapeHTML(p.id)}">Add</button>
     </div>`).join('') || '<p>No playlists yet.</p>';
 }
 
@@ -478,7 +535,7 @@ plBox.addEventListener('click', e => {
 });
 
 function listIndexes() {
-  if (activeList === 'all') return TRACKS.map((_, i) => i);
+  if (activeList === 'all') return visibleIndexes();
   const p = playlists.find(p => p.id === activeList);
   return p ? p.ids.map(id => TRACKS.findIndex(t => t.id === id)).filter(i => i >= 0) : [];
 }
