@@ -76,6 +76,69 @@ function generateNew() {
 }
 seeds.forEach(seed => addSeed(seed));          // rebuild saved tracks on load
 
+const toB64 = obj => {
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b));
+  return btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');   // safe for URLs
+};
+const fromB64 = s => {
+  const bin = atob(s.replaceAll('-', '+').replaceAll('_', '/'));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+};
+const hash = s => { let h = 0; for (const c of s) h = (Math.imul(31, h) + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
+function cleanTrack(x) {
+  if (!x || typeof x !== 'object') return null;
+  const num = (v, lo, hi, d) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+  const steps = (a, n, lo, hi) => (Array.isArray(a) ? a.slice(0, n) : []).map(v => Math.round(num(v, lo, hi, 0)));
+  const prog = steps(x.prog, 8, -7, 7);
+  return {
+    title: String(x.title || 'Shared track').slice(0, 40),
+    bpm: num(x.bpm, 50, 180, 100),
+    root: num(x.root, 36, 72, 57),
+    scale: Object.hasOwn(SCALES, x.scale) ? x.scale : 'minor',
+    wave: ['sine', 'triangle', 'square', 'sawtooth'].includes(x.wave) ? x.wave : 'triangle',
+    drums: Object.hasOwn(DRUMS, x.drums) ? x.drums : 'chill',
+    bars: Math.round(num(x.bars, 1, 16, 4)),
+    prog: prog.length ? prog : [0],
+    bass: steps(x.bass, 16, 0, 15),
+    lead: Array.from({ length: 16 }, (_, s) => {
+      const v = Array.isArray(x.lead) ? x.lead[s] : null;
+      return Number.isInteger(v) ? Math.min(7, Math.max(0, v)) : null;
+    }),
+  };
+}
+function shareLink(t) {
+  const base = location.origin + location.pathname;
+  if (t.seed) return base + '#seed=' + t.seed;           // generated tracks need only the seed
+  return base + '#track=' + toB64({
+    title: t.title, bpm: t.bpm, root: t.root, scale: t.scale, wave: t.wave,
+    bars: t.bars, drums: t.drums, prog: t.prog, bass: t.bass, lead: t.lead,
+  });
+}
+
+function loadFromHash() {
+  const m = location.hash.match(/^#(seed|track)=(.+)$/);
+  if (!m) return;
+  let added = false;
+  try {
+    if (m[1] === 'seed') {
+      const seed = Number(m[2]);
+      if (Number.isInteger(seed) && seed > 0 && seed < 1e9) {
+        if (!seeds.includes(seed)) { seeds.push(seed); saveSeeds(); }   // keep it for next time
+        addSeed(seed); added = true;
+      }
+    } else {
+      const t = cleanTrack(fromB64(m[2]));
+      if (t) {
+        t.id = 'shared-' + hash(m[2]);                     // we make the id, never the link
+        if (!TRACKS.some(x => x.id === t.id)) TRACKS.push(t);
+        added = true;
+      }
+    }
+  } catch (e) { /* a broken link is ignored */ }
+  notice.textContent = added ? 'Added a track from a link. Find it at the end of the list.' : '';
+}
+window.addEventListener('hashchange', () => { loadFromHash(); renderList(); });
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -548,3 +611,13 @@ function escapeHTML(value) {
     "'": '&#39;'
   })[char]);
 }
+shareBtn.addEventListener('click', async () => {
+  if (cur < 0) return;
+  const url = shareLink(TRACKS[cur]);
+  try {
+    if (navigator.share) await navigator.share({ title: TRACKS[cur].title, url });   // phone share sheet
+    else { await navigator.clipboard.writeText(url); shareMsg.textContent = 'Link copied'; }
+  } catch (e) {
+    if (e.name !== 'AbortError') shareMsg.textContent = url;      // cancelling the sheet is not an error
+  }
+});
