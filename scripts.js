@@ -1,3 +1,7 @@
+const SUPABASE_URL = 'https://ldpcktrgyuhdmgckqxcw.supabase.co';   // your Project URL
+const SUPABASE_KEY = 'sb_publishable_Xr6vAgGjAOBoDw6XjS3z3w_dgTVO7qg';             // your anon key
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
 let toastTimer;
 function toast(msg) {
   notice.textContent = msg; notice.hidden = false;
