@@ -287,3 +287,12 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.sync { margin-left: auto; }
+.top-actions { flex-basis: 100%; }
+
+@media (min-width: 560px) {
+  .top h1 { margin-right: auto; }
+  .sync { order: 3; margin-left: 0; }
+  .top-actions { flex-basis: auto; }
+}

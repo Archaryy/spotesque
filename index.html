@@ -31,6 +31,7 @@
 
 <header class="top">
   <h1>Bleep<span>box</span></h1>
+  <button id="syncBtn" class="chip sync">Sync</button>
   <div class="top-actions">
     <button id="radioBtn" class="chip" aria-pressed="false" title="Auto-generate tracks forever">
       <svg class="ic"><use href="#i-radio"/></svg>Radio
@@ -40,6 +41,17 @@
     </button>
   </div>
 </header>
+
+<dialog id="authDlg">
+  <form method="dialog">
+    <h2>Sync your music</h2>
+    <p id="authMsg">Enter your email and we send you a sign-in link.</p>
+    <input id="emailIn" type="email" placeholder="you@example.com" autocomplete="email">
+    <button id="sendLink" type="button">Send link</button>
+    <button id="signOutBtn" type="button" hidden>Sign out</button>
+    <button>Close</button>
+  </form>
+</dialog>
 
 <nav class="tabs" role="tablist" aria-label="Sections">
   <button role="tab" data-tab="library"   aria-selected="true">Library</button>

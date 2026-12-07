@@ -70,7 +70,7 @@ TRACKS.push(draft);
 const draftIndex = TRACKS.indexOf(draft);
 let seeds = [];
 try { seeds = JSON.parse(localStorage.getItem('seeds') || '[]'); } catch (e) {}
-const saveSeeds = () => { try { localStorage.setItem('seeds', JSON.stringify(seeds)); } catch (e) {} };
+const saveSeeds = () => { persist(); };
 
 function addSeed(seed) {                       // build the track for a seed, once
   const id = 'seed-' + seed;
@@ -203,7 +203,7 @@ try { recent = JSON.parse(localStorage.getItem('recent') || '[]'); } catch (e) {
 
 function remember(id) {
   recent = [id, ...recent.filter(x => x !== id)].slice(0, 8);     // newest first, no duplicates
-  try { localStorage.setItem('recent', JSON.stringify(recent)); } catch (e) {}
+  persist();
   renderRecent();
 }
 function renderRecent() {
@@ -296,7 +296,7 @@ tick();
 
 let liked = new Set();
 try { liked = new Set(JSON.parse(localStorage.getItem('liked') || '[]')); } catch (e) {}
-const save = () => { try { localStorage.setItem('liked', JSON.stringify([...liked])); } catch (e) {} };
+const save = () => { persist(); };
 
 let query = '', sortBy = 'added', onlyLiked = false;
 
@@ -593,7 +593,7 @@ copyBtn.addEventListener('click', async () => {
 let playlists = [];
 try { playlists = JSON.parse(localStorage.getItem('playlists') || '[]'); }
 catch (e) {}
-const savePlaylists = () => { try { localStorage.setItem('playlists', JSON.stringify(playlists)); } catch (e) {} };
+const savePlaylists = () => { persist(); };
 const titleOf = id => (TRACKS.find(t => t.id === id) || { title: '(missing)' }).title;
 let activeList = 'all';
 
@@ -696,3 +696,92 @@ document.querySelector('.tabs').addEventListener('click', e => {
 });
 
 showMini();
+
+// logging in and syncing library
+syncBtn.addEventListener('click', () => authDlg.showModal());
+sendLink.addEventListener('click', async () => {
+  const email = emailIn.value.trim();
+  if (!email) return;
+  authMsg.textContent = 'Sending...';
+  const { error } = await db.auth.signInWithOtp({
+    email,
+    options: { emailRedirectTo: location.origin + location.pathname },
+  });
+  authMsg.textContent = error ? error.message : 'Check your email and tap the link.';
+});
+
+let user = null;
+
+function updateSyncUI() {
+  syncBtn.textContent = user ? 'Synced' : 'Sync';
+  sendLink.hidden = !!user;
+  emailIn.hidden = !!user;
+  signOutBtn.hidden = !user;
+  authMsg.textContent = user ? 'Signed in as ' + user.email : 'Enter your email and we send you a sign-in link.';
+}
+
+db.auth.onAuthStateChange((event, session) => {
+  user = session ? session.user : null;
+  updateSyncUI();
+  if (user && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) setTimeout(pull, 0);
+});
+
+signOutBtn.addEventListener('click', () => db.auth.signOut());
+
+// save library to database (cloud)
+let syncTimer;
+function persist() {
+  try {
+    localStorage.setItem('liked', JSON.stringify([...liked]));
+    localStorage.setItem('seeds', JSON.stringify(seeds));
+    localStorage.setItem('recent', JSON.stringify(recent));
+    localStorage.setItem('playlists', JSON.stringify(playlists));
+  } catch (e) {}
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(push, 1500);
+}
+// upload to cloud
+async function push() {
+  if (!user) return;                       // not signed in: nothing to send
+  const data = { liked: [...liked], seeds, recent, playlists };
+  const { error } = await db.from('user_data').upsert({
+    user_id: user.id,
+    data,
+    updated_at: new Date().toISOString(),
+  });
+  if (error) toast('Sync failed: ' + error.message);
+}
+async function pull() {
+  const { data: row, error } = await db.from('user_data')
+    .select('data').eq('user_id', user.id).maybeSingle();
+  if (error) return toast('Could not load: ' + error.message);
+  if (!row) return push();      // brand new account: upload what this device has
+  apply(row.data);
+}
+function apply(d) {
+  const arr = v => Array.isArray(v) ? v : [];
+
+  // 1. liked: combine both lists
+  liked = new Set([...liked, ...arr(d.liked)]);
+
+  // 2. seeds: combine, whole numbers only, rebuild the tracks
+  seeds = [...new Set([...seeds, ...arr(d.seeds).filter(Number.isInteger)])];
+  seeds.forEach(addSeed);
+
+  // 3. playlists: cloud ones, plus local ones the cloud doesn't have
+  const have = new Set(arr(d.playlists).map(p => p.id));
+  playlists = [...arr(d.playlists), ...playlists.filter(p => !have.has(p.id))];
+
+  // 4. recent: cloud first, then local, no duplicates, newest 8
+  recent = [...new Set([...arr(d.recent), ...recent])].slice(0, 8);
+
+  // 5. save locally (not persist), redraw, upload the merged result
+  try {
+    localStorage.setItem('liked', JSON.stringify([...liked]));
+    localStorage.setItem('seeds', JSON.stringify(seeds));
+    localStorage.setItem('recent', JSON.stringify(recent));
+    localStorage.setItem('playlists', JSON.stringify(playlists));
+  } catch (e) {}
+  renderList(); renderRecent(); renderPlaylists();
+  push();
+}
